@@ -38,6 +38,7 @@ const ALLOWED_ORIGINS = new Set([
 const CLI = {
   review: join(BIN_DIR, "llm-wiki-review"),
   correct: join(BIN_DIR, "llm-wiki-correct"),
+  event: join(BIN_DIR, "llm-wiki-event"),
   health: join(BIN_DIR, "llm-wiki-health"),
 } as const;
 
@@ -107,6 +108,11 @@ function isValidCorrectionId(id: unknown): id is string {
   return typeof id === "string" && /^[0-9a-f]{12}$/.test(id);
 }
 
+/** v3 memory event IDs are canonical 16-character lowercase hex strings. */
+function isValidReviewEventId(id: unknown): id is string {
+  return typeof id === "string" && /^[0-9a-f]{16}$/.test(id);
+}
+
 function isInside(root: string, candidate: string): boolean {
   return candidate === root || candidate.startsWith(root + sep);
 }
@@ -170,6 +176,45 @@ async function handleResolve(req: Request): Promise<Response> {
   const r = await runCli(CLI.correct, ["--resolve", id, "--status", st]);
   if (!r.ok) return errorResponse(`resolve 失败: ${r.stderr}`, 500);
   return jsonResponse({ ok: true, id, status: st, message: r.stdout.trim() });
+}
+
+/**
+ * Review an AI proposal through llm-wiki-event. The CLI owns all lifecycle,
+ * locking, duplicate-ID and supersession checks; Cockpit only validates the
+ * narrow HTTP envelope and forwards explicit human confirmations.
+ */
+async function handleReviewEvent(req: Request): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return errorResponse("请求体不是合法 JSON");
+  }
+  const {
+    id,
+    decision,
+    confirmGlobalTarget = false,
+    confirmSupersedes = false,
+  } = (body ?? {}) as {
+    id?: unknown;
+    decision?: unknown;
+    confirmGlobalTarget?: unknown;
+    confirmSupersedes?: unknown;
+  };
+  if (!isValidReviewEventId(id)) return errorResponse("非法 event id");
+  if (decision !== "approve" && decision !== "reject") {
+    return errorResponse("decision 必须是 approve 或 reject");
+  }
+  if (typeof confirmGlobalTarget !== "boolean" || typeof confirmSupersedes !== "boolean") {
+    return errorResponse("确认字段必须是 boolean");
+  }
+
+  const args = [decision === "approve" ? "--approve" : "--reject", id];
+  if (decision === "approve" && confirmGlobalTarget) args.push("--confirm-global-target");
+  if (decision === "approve" && confirmSupersedes) args.push("--confirm-supersedes");
+  const r = await runCli(CLI.event, args);
+  if (!r.ok) return errorResponse(`event review 失败: ${r.stderr}`, 409);
+  return jsonResponse({ ok: true, id, decision, message: r.stdout.trim() });
 }
 
 function openLoopsPath(): string | null {
@@ -642,6 +687,7 @@ try {
     if (pathname.startsWith("/api/")) {
       if (pathname === "/api/review" && req.method === "GET") return handleReview();
       if (pathname === "/api/corrections/resolve" && req.method === "POST") return handleResolve(req);
+      if (pathname === "/api/events/review" && req.method === "POST") return handleReviewEvent(req);
       if (pathname === "/api/open-loops" && req.method === "GET") return handleOpenLoops();
       if (pathname === "/api/open-loops/toggle" && req.method === "POST") return handleToggleLoop(req);
       if (pathname === "/api/open-loops/add" && req.method === "POST") return handleAddLoop(req);

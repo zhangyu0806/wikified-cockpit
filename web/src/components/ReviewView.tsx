@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { api, type ReviewReport } from "../api/client";
+import { api, type AiProposal, type ReviewReport } from "../api/client";
 
 interface Props {
   report: ReviewReport;
@@ -92,13 +92,101 @@ export function ReviewView({ report, onResolved, onToast, onOpenPage }: Props) {
     }
   }
 
+  async function reviewProposal(proposal: AiProposal, decision: "approve" | "reject") {
+    const busyKey = `proposal:${proposal.id}`;
+    if (decision === "approve") {
+      const impact: string[] = [];
+      if (proposal.requires_global_target_confirmation) {
+        impact.push("它会面向所有 Agent，而不只是 Codex/OpenCode");
+      }
+      if (proposal.requires_supersedes_confirmation) {
+        impact.push(`它会替代 ${proposal.supersedes_ids.length} 条既有记忆`);
+      }
+      if (impact.length > 0 && !window.confirm(`确认批准？\n\n${impact.join("；")}。`)) return;
+    }
+
+    setBusy(busyKey);
+    try {
+      const r = await api.reviewProposal(proposal.id, decision, {
+        confirmGlobalTarget: decision === "approve" && proposal.requires_global_target_confirmation,
+        confirmSupersedes: decision === "approve" && proposal.requires_supersedes_confirmation,
+      });
+      onToast(r.message || `已${decision === "approve" ? "批准" : "拒绝"}提案 ${proposal.id}`);
+      onResolved();
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : String(e), true);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const corr = report.corrections_pending;
+  const proposals = report.ai_proposals_pending ?? [];
   const promo = report.promote_suggestions;
   const raw = report.uncompiled_raw;
   const exp = report.expire_candidates;
 
   return (
     <>
+      <Section
+        title="AI 待审提案"
+        count={proposals.length}
+        hint="Codex/OpenCode 写入的新判断先停在这里。只有你批准后，它才会成为可召回的共同工作记忆。"
+      >
+        {proposals.length === 0 ? (
+          <p className="empty">没有等待人工决定的 AI 记忆。</p>
+        ) : (
+          proposals.map((p) => {
+            const busyKey = `proposal:${p.id}`;
+            return (
+              <div className="card proposal" key={p.id}>
+                <div className="card-head">
+                  <span className="badge">{p.id}</span>
+                  <span className="badge kind">{p.type}</span>
+                  {p.project && <span className="badge kind">{p.project}</span>}
+                  <span className="age">{ageText(p.age_days)}</span>
+                </div>
+                <div className="text">{p.summary}</div>
+                <div className="sub">
+                  {p.domain} · {p.sensitivity} · 目标：{p.target_agents.join(", ")}
+                </div>
+                {p.supersedes_targets.length > 0 && (
+                  <div className="proposal-impact">
+                    <strong>批准后将替代：</strong>
+                    {p.supersedes_targets.map((target) => (
+                      <div key={target.id}>
+                        <span className="badge">{target.id}</span>{" "}
+                        {target.found ? target.summary : "未找到目标事件"}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {p.requires_global_target_confirmation && (
+                  <div className="governance-warning">全局目标：批准后所有 Agent 都可按各自权限召回。</div>
+                )}
+                <div className="actions">
+                  <button
+                    className="act promote"
+                    disabled={busy === busyKey}
+                    onClick={() => void reviewProposal(p, "approve")}
+                  >
+                    批准进入记忆
+                  </button>
+                  <button
+                    className="act reject"
+                    disabled={busy === busyKey}
+                    onClick={() => void reviewProposal(p, "reject")}
+                  >
+                    拒绝
+                  </button>
+                  <span className="act-note">决定会追加审计事件，不覆盖原始提案</span>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </Section>
+
       <Section
         title="待处理的纠正 / 偏好"
         count={corr.length}

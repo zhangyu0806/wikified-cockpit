@@ -176,6 +176,30 @@ body {
   word-break: break-all;
 }
 
+.proposal-impact,
+.governance-warning {
+  margin-top: 8px;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.proposal-impact {
+  border: 1px solid #6a5730;
+  background: #342d1f;
+  color: #f3dfad;
+}
+
+.proposal-impact > div {
+  margin-top: 6px;
+}
+
+.governance-warning {
+  border: 1px solid #6b3c66;
+  background: #35243a;
+  color: #efd2f0;
+}
+
 .actions {
   display: flex;
   gap: 8px;

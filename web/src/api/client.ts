@@ -45,11 +45,40 @@ export interface ExpireCandidate {
   half_lives_passed: number;
 }
 
+export interface SupersedesTarget {
+  id: string;
+  found: boolean;
+  type?: string;
+  project?: string | null;
+  summary: string;
+  review_status?: string;
+  lifecycle?: string;
+  domain?: string;
+  sensitivity?: string;
+}
+
+export interface AiProposal {
+  id: string;
+  type: string;
+  project: string | null;
+  summary: string;
+  source: string;
+  domain: string;
+  sensitivity: string;
+  target_agents: string[];
+  supersedes_ids: string[];
+  supersedes_targets: SupersedesTarget[];
+  requires_global_target_confirmation: boolean;
+  requires_supersedes_confirmation: boolean;
+  age_days: number | null;
+}
+
 export interface ReviewReport {
   generated_at: string;
   last_review_days_ago: number | null;
   cadence_days: number;
   corrections_pending: CorrectionItem[];
+  ai_proposals_pending?: AiProposal[];
   promote_suggestions: PromoteSuggestion[];
   uncompiled_raw: UncompiledRaw[];
   event_counts: Record<string, number>;
@@ -105,6 +134,15 @@ export const api = {
     getJson<{ path: string; content: string }>(`/api/page?path=${encodeURIComponent(path)}`),
   tree: () => getJson<{ pages: string[] }>("/api/tree"),
   resolveCorrection: postResolveCorrection,
+  reviewProposal: (
+    id: string,
+    decision: "approve" | "reject",
+    confirmations: { confirmGlobalTarget: boolean; confirmSupersedes: boolean },
+  ) =>
+    postJson<{ ok: boolean; id: string; decision: string; message: string }>(
+      "/api/events/review",
+      { id, decision, ...confirmations },
+    ),
   toggleLoop: (line: number, expect: string) =>
     postJson<{ ok: boolean; line: number; text: string; done: boolean }>(
       "/api/open-loops/toggle",

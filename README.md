@@ -62,7 +62,7 @@ Cockpit 是 `llm-wiki-*` CLI 的**薄壳**，不重实现记忆逻辑：
 - **只绑 `127.0.0.1`**，绝不 `0.0.0.0`。WSL2 下 Windows 经 localhost 转发访问。
 - **浏览器请求门禁**：只接受 `localhost` / `127.0.0.1` Host；写请求额外校验
   Origin 与 `application/json`，阻止 DNS rebinding、跨站 blind POST 和点击劫持。
-- **白名单执行**：只跑固定的 `llm-wiki-review`/`llm-wiki-correct`，参数以数组传给
+- **白名单执行**：只跑固定的 `llm-wiki-review`/`llm-wiki-correct`/`llm-wiki-event`，参数以数组传给
   `execFile`（不经 shell），从根上杜绝命令注入。
 - **路径囚笼**：MD 端点同时校验 lexical path 与 `realpath`，拒绝 `..`、symlink 逃逸、
   `secure-notes`、点目录和非 `.md`。
@@ -120,7 +120,8 @@ bun run dev:web         # 终端 2：Vite :4176（代理 /api 到后端）
 
 ## 三个视图
 
-1. **复盘** — 四个可折叠板块，按「有货优先」排序，每类都能直接处理掉：
+1. **复盘** — 五个可折叠板块，按「有货优先」排序，每类都能直接处理掉：
+   - **AI 待审提案**：批准 / 拒绝；涉及全局目标或替代既有记忆时二次确认，决定以追加事件留痕
    - **corrections**：晋升 / 丢弃
    - **未编译 raw**：查看 / 已编译 / 归档 / 不要 —— 写 frontmatter `status`，写完即从列表消失
    - **晋升建议**：来自 promote-notes 的分类打分

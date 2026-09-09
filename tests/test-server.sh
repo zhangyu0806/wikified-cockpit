@@ -31,7 +31,12 @@ cat >"$FAKE_BIN/llm-wiki-correct" <<'EOF'
 #!/usr/bin/env bash
 printf 'ok\n'
 EOF
-chmod +x "$FAKE_BIN/llm-wiki-review" "$FAKE_BIN/llm-wiki-correct"
+cat >"$FAKE_BIN/llm-wiki-event" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$EVENT_LOG"
+printf 'reviewed %s\n' "$*"
+EOF
+chmod +x "$FAKE_BIN/llm-wiki-review" "$FAKE_BIN/llm-wiki-correct" "$FAKE_BIN/llm-wiki-event"
 
 cat >"$ROOT/memory/events/2020-01.jsonl" <<'EOF'
 {"schema_version":"llm-wiki-memory-event/v2","id":"aaaaaaaaaaaaaaaa","timestamp":"2020-01-01T00:00:00+00:00","type":"fact","project":"old","summary":"very old fact","confidence":0.7,"half_life_days":90,"lifecycle":"active","valid_from":"2020-01-01T00:00:00+00:00"}
@@ -41,7 +46,7 @@ cat >"$ROOT/memory/events/2999-01.jsonl" <<'EOF'
 EOF
 
 PORT=4199
-COCKPIT_PORT="$PORT" LLM_WIKI_ROOT="$ROOT" LLM_WIKI_BIN_TARGET="$FAKE_BIN" \
+EVENT_LOG="$WORK/event.log" COCKPIT_PORT="$PORT" LLM_WIKI_ROOT="$ROOT" LLM_WIKI_BIN_TARGET="$FAKE_BIN" \
   bun run "$REPO/server/index.ts" >"$WORK/server.log" 2>&1 &
 SRV=$!
 
@@ -113,6 +118,35 @@ INJ=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
   "http://127.0.0.1:$PORT/api/corrections/resolve" \
   -H 'content-type: application/json' -d '{"id":"; rm -rf /","status":"promoted"}')
 [ "$INJ" = "400" ] && pass "命令注入型 id 被拒 400" || fail "injection id not rejected ($INJ)"
+
+# 4b. AI proposal 审批只能调用固定 event CLI；高影响确认必须显式映射为参数
+BAD_EVENT=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+  "http://127.0.0.1:$PORT/api/events/review" \
+  -H 'content-type: application/json' \
+  -d '{"id":"; rm -rf /","decision":"approve","confirmGlobalTarget":true,"confirmSupersedes":true}')
+[ "$BAD_EVENT" = "400" ] && [ ! -s "$WORK/event.log" ] \
+  && pass "命令注入型 proposal id 被拒且未调用 CLI" || fail "proposal injection not rejected ($BAD_EVENT)"
+
+BAD_CONFIRM=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+  "http://127.0.0.1:$PORT/api/events/review" \
+  -H 'content-type: application/json' \
+  -d '{"id":"cccccccccccccccc","decision":"approve","confirmGlobalTarget":"yes"}')
+[ "$BAD_CONFIRM" = "400" ] && [ ! -s "$WORK/event.log" ] \
+  && pass "非 boolean 治理确认被拒" || fail "invalid confirmation accepted ($BAD_CONFIRM)"
+
+APPROVE=$(curl -sf -X POST "http://127.0.0.1:$PORT/api/events/review" \
+  -H 'content-type: application/json' \
+  -d '{"id":"cccccccccccccccc","decision":"approve","confirmGlobalTarget":true,"confirmSupersedes":true}')
+python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] and d["decision"]=="approve", d' <<<"$APPROVE" \
+  && grep -qx -- '--approve cccccccccccccccc --confirm-global-target --confirm-supersedes' "$WORK/event.log" \
+  && pass "AI proposal 批准携带全局与替代确认" || fail "proposal approval forwarding"
+
+REJECT=$(curl -sf -X POST "http://127.0.0.1:$PORT/api/events/review" \
+  -H 'content-type: application/json' \
+  -d '{"id":"dddddddddddddddd","decision":"reject","confirmGlobalTarget":false,"confirmSupersedes":false}')
+python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] and d["decision"]=="reject", d' <<<"$REJECT" \
+  && grep -qx -- '--reject dddddddddddddddd' "$WORK/event.log" \
+  && pass "AI proposal 拒绝走固定 CLI" || fail "proposal rejection forwarding"
 
 # 5. 合法页可读
 curl -sf "http://127.0.0.1:$PORT/api/page?path=wiki/index.md" \
